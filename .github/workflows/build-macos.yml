@@ -1,0 +1,69 @@
+name: Build-macOS
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/build-macos.yml"
+
+jobs:
+  build_macos:
+    runs-on: macos-latest
+    steps:
+      - name: Check out repository code
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.27.1"
+          channel: "stable"
+
+      - name: Prepare macOS entitlements and deployment target
+        run: |
+          mkdir -p assets
+          [ -f assets/release.txt ] || touch assets/release.txt
+          sed -i '' 's|https://pub.flutter-io.cn|https://pub.dev|g' pubspec.lock || true
+          sed -i '' 's/MACOSX_DEPLOYMENT_TARGET = 10\.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = 11.0;/g' macos/Runner.xcodeproj/project.pbxproj
+          cat > macos/Runner/Release.entitlements <<'ENT'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.app-sandbox</key>
+            <false/>
+            <key>com.apple.security.network.client</key>
+            <true/>
+            <key>com.apple.security.network.server</key>
+            <true/>
+          </dict>
+          </plist>
+          ENT
+          cp macos/Runner/Release.entitlements macos/Runner/DebugProfile.entitlements
+
+      - name: Install dependencies and configure Podfile
+        run: |
+          flutter config --enable-macos-desktop
+          flutter pub get
+          flutter build macos --config-only
+          if [ -f macos/Podfile ]; then
+            sed -i '' "s/platform :osx, '10\.[0-9]*'/platform :osx, '11.0'/g" macos/Podfile
+          fi
+
+      - name: Build macOS Release app
+        run: flutter build macos --release
+
+      - name: Sign and package OASX.app
+        run: |
+          APP_SRC=$(ls -d build/macos/Build/Products/Release/*.app | head -n 1)
+          mkdir -p dist
+          ditto "$APP_SRC" dist/OASX.app
+          codesign --force --deep --sign - dist/OASX.app
+          ditto -c -k --keepParent dist/OASX.app OASX-macOS-arm64.zip
+
+      - name: Upload OASX macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OASX-macOS-arm64
+          path: OASX-macOS-arm64.zip
+          if-no-files-found: error
