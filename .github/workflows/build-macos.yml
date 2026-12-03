@@ -19,10 +19,30 @@ jobs:
           flutter-version: "3.27.1"
           channel: "stable"
 
-      - name: Prepare macOS entitlements and deployment target
+      - name: Patch macOS trackpad scroll, i18n reload, entitlements, and target
         run: |
           mkdir -p assets
           [ -f assets/release.txt ] || touch assets/release.txt
+          python3 - <<'PY'
+          from pathlib import Path
+
+          main_dart = Path("lib/main.dart")
+          txt = main_dart.read_text("utf-8")
+          if "PointerDeviceKind.trackpad" not in txt:
+              txt = txt.replace(
+                  "PointerDeviceKind.mouse,",
+                  "PointerDeviceKind.mouse,\n        PointerDeviceKind.trackpad,",
+              )
+              main_dart.write_text(txt, "utf-8")
+
+          locale_dart = Path("lib/service/locale_service.dart")
+          ltxt = locale_dart.read_text("utf-8")
+          target = "await _saveAdditionalTranslate(data[\"en-US\"]!, lang: 'en-US');"
+          if target in ltxt and "await loadMessage();" not in ltxt.split("saveAdditionalTranslate")[1]:
+              ltxt = ltxt.replace(target, target + "\n    await loadMessage();", 1)
+              locale_dart.write_text(ltxt, "utf-8")
+          PY
+          grep -n -C 3 "trackpad" lib/main.dart
           sed -i '' 's|https://pub.flutter-io.cn|https://pub.dev|g' pubspec.lock || true
           sed -i '' 's/MACOSX_DEPLOYMENT_TARGET = 10\.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = 11.0;/g' macos/Runner.xcodeproj/project.pbxproj
           cat > macos/Runner/Release.entitlements <<'ENT'
